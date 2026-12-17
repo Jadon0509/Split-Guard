@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Split Guard • Harshit Singh Jadon</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;background:#0b1019;color:#eef3ff;font:16px/1.55 system-ui;max-width:1160px;padding:4vw}
+header,footer,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header,footer{font:13px monospace;padding:20px 0;color:#aab9ce}
+header{border-bottom:1px solid #324052}
+a,small,b,strong{color:#ffc779}
+small{font:600 12px monospace;letter-spacing:2px}
+h1{font-size:clamp(36px,6vw,68px);letter-spacing:-.05em;margin:5px 0;line-height:1.13}
+h2{font-size:18px;margin:0 0 12px}
+p{color:#bdcbe0;margin:8px 0 20px;max-width:68ch}
+main{padding:40px 0 25px}
+section{display:grid;grid-template-columns:2fr 3fr;gap:18px}
+article,aside{border:1px solid #2b394e;border-radius:18px;padding:22px;background:#121c2a;min-width:0;overflow-wrap:anywhere}
+aside{margin-top:18px;background:transparent}
+textarea{width:100%;height:245px;background:#090f19;color:#e0ebff;padding:13px;font:14px/1.55 monospace;resize:vertical;border:1px solid #435167;border-radius:9px}
+button{font:600 14px system-ui;background:#ffc779;color:#0b1019;border:0;cursor:pointer;border-radius:9px;padding:12px 16px}
+button+button,footer button{background:#25344a;color:white}
+button:hover{filter:brightness(1.2)}
+.line{margin-top:14px;font:14px monospace}
+meter{width:100%;height:12px;appearance:none;background:#25344a;border:0;border-radius:8px}
+meter::-webkit-meter-bar{background:#25344a;border:0}
+meter::-webkit-meter-optimum-value{background:#ffc779}
+meter::-moz-meter-bar{background:#ffc779}
+strong{font-size:26px;line-height:1.25;display:block;margin-bottom:15px}
+#output{max-height:520px;overflow:auto}
+@media(max-width:760px){section{grid-template-columns:1fr}article{padding:16px}textarea{height:180px}}
+</style>
+<header><a href="https://github.com/Jadon0509">HSJ / ENGINEERING LAB</a><span>LOCAL ONLY · 8 / 10</span></header>
+<main><small>ML DATA QUALITY</small><h1>Split Guard</h1><p>Catch train–test leakage and conflicting labels before evaluating a classifier.</p></main>
+<section><article><h2><label for="data">Input workspace</label></h2><p>Each row uses split | group ID | label | text. Split must be train or test.</p>
+<textarea id="data" spellcheck="false" maxlength="30000"></textarea>
+<div class="line"><button id="go">Run analysis ↗</button><button id="reset">Reset sample</button></div></article>
+<article><h2>Analysis</h2><div id="output" aria-live="polite"></div></article></section>
+<aside><h2>How to read the result</h2>Two indexes track group IDs and normalized text across splits. Bars show the fraction of test rows affected. Normalization folds case, Unicode compatibility forms and whitespace. Semantic duplicates require additional review.</aside>
+<footer><a href="https://www.linkedin.com/in/jadon-harshit-singh">Harshit Singh Jadon</a><button id="check">Run self-tests</button><span id="status" role="status"></span></footer>
+<script>
+'use strict';
+const sample = "train | u1 | billing | refund now\ntrain | u2 | tech | login issue\ntest | u1 | tech | password reset\ntest | u3 | tech | Refund  now\ntest | u4 | billing | card declined";
+function requireValid(ok,message='Check the input format.'){
+  if(!ok) throw Error(message);
+}
+function number(s){
+  const n=Number(s);
+  requireValid(String(s).trim() && Number.isFinite(n) && Math.abs(n)<=1e9,'Enter finite numbers within ±1 billion.');
+  return n;
+}
+function numbers(s){return s.split(',').map(number)}
+function pct(n){return (100*n).toFixed(1)+'%'}
+function analyze(input){
+  requireValid(input.trim() && input.length<=30000,'Enter 1–30,000 characters.');
+  const lines=input.trim().split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+
+  const groups=new Set(),texts=new Set(),labels=new Map(),test=[];
+  for(const row of lines){
+    const parts=row.split('|').map(x=>x.trim());
+    requireValid(parts.length===4 && parts.every(Boolean) && ['train','test'].includes(parts[0]));
+    const [split,id,y,text]=parts;
+    const key=text.normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
+    if(!labels.has(key))labels.set(key,new Set());
+    labels.get(key).add(y);
+    if(split==='train'){groups.add(id);texts.add(key)}
+    else test.push([id,key]);
+  }
+  requireValid(groups.size && test.length);
+  let count=0;
+  const totals=[0,0,0],issues=[];
+  test.forEach(([id,key],i)=>{
+    const flags=[groups.has(id),texts.has(key),labels.get(key).size>1];
+    if(flags.some(Boolean)){
+      count++;
+      issues.push(['Test '+(i+1),id]);
+    }
+    flags.forEach((v,j)=>totals[j]+=Number(v));
+  });
+  return [count+' flagged',test.length+' test rows · categories may overlap',
+    ['Shared group','Shared text','Conflicting label'].map((x,i)=>[x,totals[i],totals[i]/test.length]).concat(issues)];
+
+}
+const el=id=>document.getElementById(id);
+function show(){
+  const out=el('output');
+  out.replaceChildren();
+  function add(parent,tag,text){
+    const node=document.createElement(tag);
+    node.textContent=text;
+    parent.append(node);
+    return node;
+  }
+  try{
+    const [headline,note,rows]=analyze(el('data').value);
+    add(out,'strong',headline);
+    add(out,'p',note);
+    for(const [key,value,ratio] of rows){
+      const row=add(out,'div','');
+      row.className='line';
+      add(row,'span',key);
+      add(row,'b',value);
+      if(ratio!==undefined){
+        const bar=add(out,'meter','');
+        bar.setAttribute('aria-label',key);
+        bar.value=Math.max(0,Math.min(1,ratio));
+      }
+    }
+  }catch(e){out.replaceChildren(e.message)}
+}
+el('go').onclick=show;
+el('reset').onclick=()=>{el('data').value=sample;show()};
+el('check').onclick=()=>{
+  const cases=[["train|1|a|Hi\ntest|2|a|HI", "1 flagged"], ["train|1|a|Hi\ntest|2|b|bye", "0 flagged"], ["train|1|a|Hi", null]];
+  let count=0;
+  for(const [input,expected] of cases){
+    try{
+      const result=analyze(input);
+      if(expected!==null && result[0]===expected) count++;
+    }catch(e){if(expected===null) count++}
+  }
+  el('status').textContent=count+' / '+cases.length+' passed';
+};
+el('reset').click();
+</script></html>
